@@ -4,10 +4,10 @@ export default class HomeScene extends Phaser.Scene {
     }
 
     preload() {
-        // 使用一个简单的像素方块作角色（未来换你女朋友的像素形象）
+        // 使用一个简单的像素方块作角色（未来换成女友的像素形象）
         this.load.image('player', 'https://labs.phaser.io/assets/sprites/phaser-dude.png');
 
-        // 家背景颜色，之后你可以换成 AI 生成的房间图
+        // 家背景颜色，之后可以换成 AI 生成的房间图
         this.load.image('homeBg', 'https://labs.phaser.io/assets/skies/deepblue.png');
     }
 
@@ -55,12 +55,7 @@ export default class HomeScene extends Phaser.Scene {
             strokeThickness: 3,
         });
 
-        // 日志系统：内存记录 + 右上角滚动字幕
-        this.logs = [];
-        this.moveState = 'idle';
-        this.marqueeY = 16;
-
-        // 玩家
+        // 玩家（固定在行星顶部）
         const playerTopY = this.planetCenter.y - this.planetRadius - 30;
         this.player = this.physics.add.sprite(400, playerTopY, 'player');
         this.player.setScale(1.2);
@@ -93,7 +88,6 @@ export default class HomeScene extends Phaser.Scene {
                 this.statusText.setText('前往事件点...');
                 this.pendingStatusLabel = point.label;
                 this.targetRotation = Phaser.Math.Angle.Wrap(-point.baseAngle);
-                this.logAction(`前往${point.label}`);
             });
 
             const label = this.add.text(0, 0, point.label, {
@@ -116,15 +110,10 @@ export default class HomeScene extends Phaser.Scene {
         this.rightButtonDown = false;
         this.createButton(200, 560, '← 左', () => { this.leftButtonDown = true; }, () => { this.leftButtonDown = false; });
         this.createButton(600, 560, '右 →', () => { this.rightButtonDown = true; }, () => { this.rightButtonDown = false; });
-
-        // 记录初始化
-        this.logAction('进入家场景');
     }
 
     update(time, delta) {
         const rotationSpeed = 0.0018 * delta; // 每帧旋转速度（弧度）
-
-        let currentMoveState = 'idle';
 
         // 自动朝向事件点旋转
         if (this.targetRotation !== null) {
@@ -135,7 +124,6 @@ export default class HomeScene extends Phaser.Scene {
                 this.targetRotation = null;
                 if (this.pendingStatusLabel) {
                     this.statusText.setText(this.pendingStatusLabel);
-                    this.logAction(this.pendingStatusLabel);
                     this.pendingStatusLabel = null;
                 }
             } else {
@@ -147,27 +135,13 @@ export default class HomeScene extends Phaser.Scene {
             if (this.cursors.left.isDown || this.leftButtonDown) {
                 this.planetAngle += rotationSpeed;
                 moved = true;
-                currentMoveState = 'left';
             } else if (this.cursors.right.isDown || this.rightButtonDown) {
                 this.planetAngle -= rotationSpeed;
                 moved = true;
-                currentMoveState = 'right';
             }
             if (moved) {
                 this.statusText.setText('闲逛中...');
             }
-        }
-
-        // 移动状态变化记录
-        if (currentMoveState !== this.moveState) {
-            if (currentMoveState === 'left') {
-                this.logAction('左移');
-            } else if (currentMoveState === 'right') {
-                this.logAction('右移');
-            } else if (this.moveState !== 'idle') {
-                this.logAction('停止移动');
-            }
-            this.moveState = currentMoveState;
         }
 
         // 玩家固定在顶部，保持朝向随星球旋转
@@ -235,36 +209,6 @@ export default class HomeScene extends Phaser.Scene {
         txt.on('pointerout', () => bg.emit('pointerout'));
 
         return { bg, txt };
-    }
-
-    logAction(desc) {
-        const timestamp = new Date().toLocaleTimeString();
-        const entry = `[${timestamp}] ${desc}`;
-        this.logs.push(entry);
-        console.log(entry);
-
-        // 右上角滚动字幕
-        const startX = 820;
-        const y = this.marqueeY;
-        const txt = this.add.text(startX, y, desc, {
-            font: '16px Arial',
-            fill: '#fffbe6',
-            stroke: '#000000',
-            strokeThickness: 3,
-        }).setDepth(10);
-
-        const distance = startX + txt.width + 40;
-        const duration = Phaser.Math.Clamp(distance * 8, 3500, 7000);
-
-        this.tweens.add({
-            targets: txt,
-            x: startX - distance,
-            duration,
-            ease: 'Linear',
-            onComplete: () => {
-                txt.destroy();
-            },
-        });
     }
 
     getLocalTimeString() {
