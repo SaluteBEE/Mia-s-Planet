@@ -1,3 +1,6 @@
+import Phaser from 'phaser';
+import ActivitiesOverlay from '../ui/ActivitiesOverlay.js';
+
 export default class HomeScene extends Phaser.Scene {
     constructor() {
         super('HomeScene');
@@ -22,11 +25,17 @@ export default class HomeScene extends Phaser.Scene {
         // 行星参数（仅显示顶部）
         this.planetCenter = { x: w / 2, y: h + h * 0.8 };
         this.planetRadius = h * 1.25;
-        this.planetAngle = 0; // 0 表示玩家处于行星正上方
+        this.planetAngle = 0; // 0 表示玩家正上方
         this.targetRotation = null;
         this.pendingStatusLabel = null;
+        this.currentCoordText = this.add.text(12, 68, '角度: 0°', {
+            font: '16px Arial',
+            fill: '#ffffff',
+            stroke: '#000000',
+            strokeThickness: 3,
+        });
 
-        // 星球圆面
+        // 行星
         this.planetShape = this.add.circle(
             this.planetCenter.x,
             this.planetCenter.y,
@@ -51,7 +60,7 @@ export default class HomeScene extends Phaser.Scene {
             strokeThickness: 3,
         });
 
-        // 日志系统（内存存储 + 右上角纵向滚动字幕）
+        // 日志 + 右上角纵向滚动字幕
         this.logs = [];
         this.moveState = 'idle';
         this.marqueeStartY = 12;
@@ -59,60 +68,6 @@ export default class HomeScene extends Phaser.Scene {
         this.marqueeMax = 4;
         this.marqueeX = w - 12;
         this.marqueeEntries = [];
-
-        // 睡觉弹窗
-        this.sleepOverlay = this.add.container(0, 0).setDepth(50).setVisible(false);
-        this.sleepBg = this.add.rectangle(0, 0, w, h, 0x000000, 0.55).setOrigin(0);
-        const panel = this.add.rectangle(w / 2, h / 2, w * 0.85, h * 0.6, 0x0e1a2b, 0.95)
-            .setStrokeStyle(3, 0xffffff, 0.8);
-        this.sleepTitle = this.add.text(w / 2, h / 2 - 120, '睡觉中...', {
-            font: '28px Arial',
-            fill: '#ffeb3b',
-            stroke: '#000000',
-            strokeThickness: 4,
-        }).setOrigin(0.5);
-        this.sleepTimerText = this.add.text(w / 2, h / 2 - 60, '00:00:00', {
-            font: '24px Arial',
-            fill: '#ffffff',
-            stroke: '#000000',
-            strokeThickness: 3,
-        }).setOrigin(0.5);
-        this.sleepInfoText = this.add.text(w / 2, h / 2 + 20, '好好休息，恢复能量', {
-            font: '20px Arial',
-            fill: '#d1e8ff',
-            stroke: '#000000',
-            strokeThickness: 3,
-        }).setOrigin(0.5);
-        this.sleepZ = this.add.text(w / 2, h / 2 - 10, 'Z z z', {
-            font: '26px Arial',
-            fill: '#a2d2ff',
-            stroke: '#000000',
-            strokeThickness: 3,
-        }).setOrigin(0.5);
-        this.sleepZTween = this.tweens.add({
-            targets: this.sleepZ,
-            y: '-=12',
-            alpha: 0.3,
-            duration: 1200,
-            yoyo: true,
-            repeat: -1,
-            paused: true,
-        });
-
-        // 弹窗按钮
-        const btnY1 = h / 2 + 80;
-        const btnY2 = h / 2 + 140;
-        this.wakeButton = this.createOverlayButton(w / 2, btnY1, 180, 48, '起床', () => {
-            this.finishSleep();
-        });
-        this.backButton = this.createOverlayButton(w / 2, btnY2, 180, 48, '返回星球', () => {
-            this.hideSleepOverlay();
-        });
-        this.backButton.setVisible(false);
-
-        this.sleepOverlay.add([this.sleepBg, panel, this.sleepTitle, this.sleepTimerText, this.sleepInfoText, this.sleepZ, this.wakeButton, this.backButton]);
-        this.isSleeping = false;
-        this.sleepStartTime = 0;
 
         // 玩家（固定在行星顶部）
         const playerTopY = this.planetCenter.y - this.planetRadius - h * 0.04;
@@ -124,7 +79,7 @@ export default class HomeScene extends Phaser.Scene {
         // 键盘输入
         this.cursors = this.input.keyboard.createCursorKeys();
 
-        // 事件点
+        // 事件点：睡觉 / 吃饭（基于角度坐标，0 在顶部，正向为顺时针）
         this.actionPoints = [
             { key: 'sleep', label: '我在睡觉', baseAngle: -0.45, color: 0x4caf50 },
             { key: 'eat', label: '我在吃饭', baseAngle: 0.45, color: 0xff5722 },
@@ -138,7 +93,9 @@ export default class HomeScene extends Phaser.Scene {
 
             marker.on('pointerdown', () => {
                 if (point.key === 'sleep') {
-                    this.startSleep();
+                    this.moveToAngle(point.baseAngle, () => this.activities.startSleep());
+                } else if (point.key === 'eat') {
+                    this.moveToAngle(point.baseAngle, () => this.activities.startEatMenu());
                 } else {
                     this.statusText.setText('前往事件点...');
                     this.pendingStatusLabel = point.label;
@@ -157,7 +114,7 @@ export default class HomeScene extends Phaser.Scene {
             this.pointObjects.push({ point, marker, label });
         });
 
-        // 初始化位置
+        // 初始化事件点位置
         this.updateActionPointPositions();
 
         // 底部左右按钮
@@ -167,6 +124,9 @@ export default class HomeScene extends Phaser.Scene {
         this.createButton(w * 0.3, buttonY, '< 左', () => { this.leftButtonDown = true; }, () => { this.leftButtonDown = false; });
         this.createButton(w * 0.7, buttonY, '右 >', () => { this.rightButtonDown = true; }, () => { this.rightButtonDown = false; });
 
+        // 活动弹窗（睡觉/吃饭）
+        this.activities = new ActivitiesOverlay(this);
+
         // 记录初始进入
         this.logAction('进入家场景');
     }
@@ -174,12 +134,6 @@ export default class HomeScene extends Phaser.Scene {
     update(time, delta) {
         const rotationSpeed = 0.0018 * delta; // 每帧旋转速度（弧度）
         let currentMoveState = 'idle';
-
-        // 睡觉计时更新
-        if (this.isSleeping) {
-            const elapsedMs = this.time.now - this.sleepStartTime;
-            this.sleepTimerText.setText(this.formatDuration(elapsedMs));
-        }
 
         // 自动朝向事件点旋转
         if (this.targetRotation !== null) {
@@ -192,6 +146,11 @@ export default class HomeScene extends Phaser.Scene {
                     this.statusText.setText(this.pendingStatusLabel);
                     this.logAction(this.pendingStatusLabel);
                     this.pendingStatusLabel = null;
+                }
+                if (this.targetCallback) {
+                    const cb = this.targetCallback;
+                    this.targetCallback = null;
+                    cb();
                 }
             } else {
                 this.planetAngle += step;
@@ -233,11 +192,20 @@ export default class HomeScene extends Phaser.Scene {
         // 事件点位置更新
         this.updateActionPointPositions();
 
+        // 显示当前角度坐标（转换为 0-360 度）
+        const deg = Phaser.Math.Wrap(this.planetAngle * Phaser.Math.RAD_TO_DEG * -1, 0, 360);
+        this.currentCoordText.setText(`角度: ${deg.toFixed(1)}°`);
+
         // 刷新顶部时间
         this.timeAccumulator += delta;
         if (this.timeAccumulator >= 500) {
             this.timeText.setText(this.getLocalTimeString());
             this.timeAccumulator = 0;
+        }
+
+        // 活动弹窗更新（计时等）
+        if (this.activities) {
+            this.activities.update(time, delta);
         }
     }
 
@@ -255,6 +223,13 @@ export default class HomeScene extends Phaser.Scene {
         const x = this.planetCenter.x + Math.sin(angle) * this.planetRadius;
         const y = this.planetCenter.y - Math.cos(angle) * this.planetRadius;
         return { x, y };
+    }
+
+    moveToAngle(targetAngle, callback) {
+        this.statusText.setText('前往事件点...');
+        this.pendingStatusLabel = null;
+        this.targetRotation = Phaser.Math.Angle.Wrap(-targetAngle);
+        this.targetCallback = callback || null;
     }
 
     createButton(x, y, label, onDown, onUp) {
@@ -289,84 +264,6 @@ export default class HomeScene extends Phaser.Scene {
         txt.on('pointerout', () => bg.emit('pointerout'));
 
         return { bg, txt };
-    }
-
-    createOverlayButton(x, y, width, height, label, onClick) {
-        const container = this.add.container(x, y);
-        const bg = this.add.rectangle(0, 0, width, height, 0x23354a, 0.9)
-            .setStrokeStyle(2, 0xffffff)
-            .setInteractive({ useHandCursor: true })
-            .setOrigin(0.5);
-        const txt = this.add.text(0, 0, label, {
-            font: '20px Arial',
-            fill: '#ffffff',
-            stroke: '#000000',
-            strokeThickness: 3,
-        }).setOrigin(0.5);
-
-        container.add([bg, txt]);
-
-        bg.on('pointerdown', () => {
-            bg.setFillStyle(0x2d4a6a, 1);
-        });
-        bg.on('pointerup', () => {
-            bg.setFillStyle(0x23354a, 0.9);
-            onClick();
-        });
-        bg.on('pointerout', () => {
-            bg.setFillStyle(0x23354a, 0.9);
-        });
-
-        txt.setInteractive({ useHandCursor: true });
-        txt.on('pointerdown', () => bg.emit('pointerdown'));
-        txt.on('pointerup', () => bg.emit('pointerup'));
-        txt.on('pointerout', () => bg.emit('pointerout'));
-
-        return container; // return container so it can be added/hidden together
-    }
-
-    startSleep() {
-        // 打开睡觉弹窗并开始计时
-        this.sleepStartTime = this.time.now;
-        this.isSleeping = true;
-        this.sleepOverlay.setVisible(true);
-        this.sleepTitle.setText('睡觉中...');
-        this.sleepInfoText.setText('好好休息，恢复能量');
-        this.sleepTimerText.setText('00:00:00');
-        this.wakeButton.setVisible(true);
-        this.backButton.setVisible(false);
-        this.sleepZTween.resume();
-        this.logAction('开始睡觉');
-    }
-
-    finishSleep() {
-        if (!this.isSleeping) return;
-        this.isSleeping = false;
-        const elapsedMs = this.time.now - this.sleepStartTime;
-        const durationStr = this.formatDuration(elapsedMs);
-        this.sleepTitle.setText('已醒来');
-        this.sleepInfoText.setText(`本次睡眠时长：${durationStr}`);
-        this.sleepZTween.pause();
-        this.sleepZ.setAlpha(0.3);
-        this.wakeButton.setVisible(false);
-        this.backButton.setVisible(true);
-        this.logAction(`结束睡觉，睡了 ${durationStr}`);
-    }
-
-    hideSleepOverlay() {
-        this.sleepOverlay.setVisible(false);
-        this.sleepZTween.pause();
-        this.sleepZ.setAlpha(1);
-        this.statusText.setText('闲逛中...');
-    }
-
-    formatDuration(ms) {
-        const totalSeconds = Math.floor(ms / 1000);
-        const h = Math.floor(totalSeconds / 3600);
-        const m = Math.floor((totalSeconds % 3600) / 60);
-        const s = totalSeconds % 60;
-        const pad = (v) => String(v).padStart(2, '0');
-        return `${pad(h)}:${pad(m)}:${pad(s)}`;
     }
 
     logAction(desc) {
