@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import ActivitiesOverlay from '../ui/ActivitiesOverlay.js';
+import worldObjects from '../config/worldObjects.js';
+import planetPng from '../assets/planet.png';
 
 export default class HomeScene extends Phaser.Scene {
     constructor() {
@@ -7,10 +9,19 @@ export default class HomeScene extends Phaser.Scene {
     }
 
     preload() {
-        // 使用一个简单的像素方块作角色（未来可替换成自定义像素形象）
         this.load.image('player', 'https://labs.phaser.io/assets/sprites/phaser-dude.png');
-        // 背景图（可换成房间图）
         this.load.image('homeBg', 'https://labs.phaser.io/assets/skies/deepblue.png');
+        this.load.image('planet', planetPng);
+        // 预加载配置化物体的贴图
+        worldObjects.forEach((obj) => {
+            if (obj.textureKey) {
+                if (obj.texture) {
+                    this.load.image(obj.textureKey, obj.texture);
+                } else if (obj.texturePath) {
+                    this.load.image(obj.textureKey, obj.texturePath);
+                }
+            }
+        });
     }
 
     create() {
@@ -22,12 +33,14 @@ export default class HomeScene extends Phaser.Scene {
         // 背景
         this.add.image(w / 2, h / 2, 'homeBg').setDisplaySize(w, h);
 
-        // 行星参数（仅显示顶部）
+        // 行星参数
         this.planetCenter = { x: w / 2, y: h + h * 0.8 };
         this.planetRadius = h * 1.25;
-        this.planetAngle = 0; // 0 表示玩家正上方
+        this.planetAngle = 0;
         this.targetRotation = null;
+        this.targetCallback = null;
         this.pendingStatusLabel = null;
+
         this.currentCoordText = this.add.text(12, 68, '角度: 0°', {
             font: '16px Arial',
             fill: '#ffffff',
@@ -35,32 +48,31 @@ export default class HomeScene extends Phaser.Scene {
             strokeThickness: 3,
         });
 
-        // 行星
-        this.planetShape = this.add.circle(
+        // 行星贴图
+        this.planetImage = this.add.image(
             this.planetCenter.x,
             this.planetCenter.y,
-            this.planetRadius,
-            0x2b8ac6,
-        ).setStrokeStyle(4, 0xffffff, 0.6);
+            'planet',
+        ).setDisplaySize(this.planetRadius * 2, this.planetRadius * 2).setDepth(0);
 
-        // 顶部实时时间
+        // 顶部时间
         this.timeText = this.add.text(12, 12, this.getLocalTimeString(), {
             font: '18px Arial',
             fill: '#ffffff',
             stroke: '#000000',
             strokeThickness: 3,
-        });
+        }).setDepth(10);
         this.timeAccumulator = 0;
 
-        // 顶部状态提示
+        // 状态
         this.statusText = this.add.text(12, 40, '闲逛中...', {
             font: '18px Arial',
             fill: '#ffeb3b',
             stroke: '#000000',
             strokeThickness: 3,
-        });
+        }).setDepth(10);
 
-        // 日志 + 右上角纵向滚动字幕
+        // 日志与滚动字幕
         this.logs = [];
         this.moveState = 'idle';
         this.marqueeStartY = 12;
@@ -69,29 +81,32 @@ export default class HomeScene extends Phaser.Scene {
         this.marqueeX = w - 12;
         this.marqueeEntries = [];
 
-        // 玩家（固定在行星顶部）
-        const playerTopY = this.planetCenter.y - this.planetRadius - h * 0.04;
-        this.player = this.physics.add.sprite(w / 2, playerTopY, 'player');
+        // 玩家
+        const surfaceTopY = this.getPointOnPlanet(0).y;
+        this.player = this.physics.add.sprite(w / 2, surfaceTopY - 8, 'player');
         this.player.setScale(1.2);
         this.player.setCollideWorldBounds(true);
         this.player.body.setAllowGravity(false);
+        this.player.setDepth(1);
 
-        // 键盘输入
         this.cursors = this.input.keyboard.createCursorKeys();
 
-        // 事件点：睡觉 / 吃饭（基于角度坐标，0 在顶部，正向为顺时针）
+        // 事件点（睡觉由床物体处理，不用圆点）
         this.actionPoints = [
-            { key: 'sleep', label: '我在睡觉', baseAngle: -0.45, color: 0x4caf50 },
             { key: 'eat', label: '我在吃饭', baseAngle: 0.45, color: 0xff5722 },
         ];
         this.pointObjects = [];
 
         this.actionPoints.forEach((point) => {
-            const marker = this.add.circle(0, 0, 14, point.color)
-                .setStrokeStyle(2, 0xffffff)
-                .setInteractive({ useHandCursor: true });
+            let marker = null;
+            if (point.key !== 'sleep') {
+                marker = this.add.circle(0, 0, 14, point.color)
+                    .setStrokeStyle(2, 0xffffff)
+                    .setInteractive({ useHandCursor: true })
+                    .setDepth(0.5);
+            }
 
-            marker.on('pointerdown', () => {
+            const handleClick = () => {
                 if (point.key === 'sleep') {
                     this.moveToAngle(point.baseAngle, () => this.activities.startSleep());
                 } else if (point.key === 'eat') {
@@ -102,40 +117,76 @@ export default class HomeScene extends Phaser.Scene {
                     this.targetRotation = Phaser.Math.Angle.Wrap(-point.baseAngle);
                     this.logAction(`前往${point.label}`);
                 }
-            });
+            };
+            if (marker) {
+                marker.on('pointerdown', handleClick);
+            }
 
             const label = this.add.text(0, 0, point.label, {
                 font: '14px Arial',
                 fill: '#ffffff',
                 stroke: '#000000',
                 strokeThickness: 3,
-            }).setOrigin(0.5, 1);
+            }).setOrigin(0.5, 1).setDepth(0.6);
 
-            this.pointObjects.push({ point, marker, label });
+            let bed = null;
+            // 不再在此创建床，睡觉入口由配置化物体管理
+
+            this.pointObjects.push({ point, marker, label, bed: null });
         });
 
-        // 初始化事件点位置
+        // 配置化物体（如床等）
+        this.worldObjects = [];
+        worldObjects.forEach((cfg) => {
+            const img = this.add.image(0, 0, cfg.textureKey)
+                .setOrigin(0.5, 1)
+                .setScale(cfg.scale ?? 1)
+                .setDepth(cfg.depth ?? 0.4);
+            if (cfg.interactive) {
+                img.setInteractive({ useHandCursor: true });
+            }
+            const label = this.add.text(0, 0, cfg.name ?? '', {
+                font: '14px Arial',
+                fill: '#ffffff',
+                stroke: '#000000',
+                strokeThickness: 3,
+            }).setOrigin(0.5, 1).setDepth((cfg.depth ?? 0.4) + 0.1);
+
+            const handleObjClick = () => {
+                if (cfg.action === 'sleep') {
+                    this.moveToAngle(cfg.angle, () => this.activities.startSleep());
+                } else if (cfg.action === 'eat') {
+                    this.moveToAngle(cfg.angle, () => this.activities.startEatMenu());
+                }
+            };
+            if (cfg.interactive) {
+                img.on('pointerdown', handleObjClick);
+                label.setInteractive({ useHandCursor: true });
+                label.on('pointerdown', handleObjClick);
+            }
+
+            this.worldObjects.push({ cfg, img, label });
+        });
+
         this.updateActionPointPositions();
 
-        // 底部左右按钮
+        // 底部按钮
         this.leftButtonDown = false;
         this.rightButtonDown = false;
         const buttonY = h - 70;
         this.createButton(w * 0.3, buttonY, '< 左', () => { this.leftButtonDown = true; }, () => { this.leftButtonDown = false; });
         this.createButton(w * 0.7, buttonY, '右 >', () => { this.rightButtonDown = true; }, () => { this.rightButtonDown = false; });
 
-        // 活动弹窗（睡觉/吃饭）
+        // 弹窗
         this.activities = new ActivitiesOverlay(this);
 
-        // 记录初始进入
         this.logAction('进入家场景');
     }
 
     update(time, delta) {
-        const rotationSpeed = 0.0018 * delta; // 每帧旋转速度（弧度）
+        const rotationSpeed = 0.0018 * delta;
         let currentMoveState = 'idle';
 
-        // 自动朝向事件点旋转
         if (this.targetRotation !== null) {
             const diff = Phaser.Math.Angle.Wrap(this.targetRotation - this.planetAngle);
             const step = Math.sign(diff) * rotationSpeed;
@@ -156,7 +207,6 @@ export default class HomeScene extends Phaser.Scene {
                 this.planetAngle += step;
             }
         } else {
-            // 手动左右旋转星球
             let moved = false;
             if (this.cursors.left.isDown || this.leftButtonDown) {
                 this.planetAngle += rotationSpeed;
@@ -172,7 +222,6 @@ export default class HomeScene extends Phaser.Scene {
             }
         }
 
-        // 移动状态变化记录（防重复）
         if (currentMoveState !== this.moveState) {
             if (currentMoveState === 'left') {
                 this.logAction('左移');
@@ -184,26 +233,25 @@ export default class HomeScene extends Phaser.Scene {
             this.moveState = currentMoveState;
         }
 
-        // 玩家固定在顶部
-        const playerTopY = this.planetCenter.y - this.planetRadius - this.viewHeight * 0.04;
-        this.player.setPosition(this.viewWidth / 2, playerTopY);
+        const surfaceTopY = this.getPointOnPlanet(0).y;
+        this.player.setPosition(this.viewWidth / 2, surfaceTopY - 8);
         this.player.flipX = false;
 
-        // 事件点位置更新
+        if (this.planetImage) {
+            this.planetImage.setRotation(this.planetAngle);
+        }
+
         this.updateActionPointPositions();
 
-        // 显示当前角度坐标（转换为 0-360 度）
         const deg = Phaser.Math.Wrap(this.planetAngle * Phaser.Math.RAD_TO_DEG * -1, 0, 360);
         this.currentCoordText.setText(`角度: ${deg.toFixed(1)}°`);
 
-        // 刷新顶部时间
         this.timeAccumulator += delta;
         if (this.timeAccumulator >= 500) {
             this.timeText.setText(this.getLocalTimeString());
             this.timeAccumulator = 0;
         }
 
-        // 活动弹窗更新（计时等）
         if (this.activities) {
             this.activities.update(time, delta);
         }
@@ -213,8 +261,21 @@ export default class HomeScene extends Phaser.Scene {
         this.pointObjects.forEach(({ point, marker, label }) => {
             const angle = point.baseAngle + this.planetAngle;
             const pos = this.getPointOnPlanet(angle);
-            marker.setPosition(pos.x, pos.y);
+            if (marker) {
+                marker.setPosition(pos.x, pos.y);
+            }
             label.setPosition(pos.x, pos.y - 20);
+            label.setRotation(0);
+        });
+
+        // 配置化物体位置更新
+        this.worldObjects.forEach(({ cfg, img, label }) => {
+            const angle = cfg.angle + this.planetAngle;
+            const pos = this.getPointOnPlanet(angle);
+            const yOffset = cfg.yOffset ?? 0;
+            img.setPosition(pos.x, pos.y + yOffset);
+            img.setRotation(angle);
+            label.setPosition(pos.x, pos.y + yOffset - (img.displayHeight || 40) - 8);
             label.setRotation(0);
         });
     }
@@ -270,9 +331,7 @@ export default class HomeScene extends Phaser.Scene {
         const timestamp = new Date().toLocaleTimeString();
         const entry = `[${timestamp}] ${desc}`;
         this.logs.push(entry);
-        console.log(entry); // 后续可替换为持久化
-
-        // 右上角纵向滚动字幕
+        console.log(entry);
         const txt = this.add.text(this.marqueeX, this.marqueeStartY, desc, {
             font: '16px Arial',
             fill: '#fffbe6',
@@ -280,7 +339,6 @@ export default class HomeScene extends Phaser.Scene {
             strokeThickness: 3,
         }).setOrigin(1, 0).setDepth(20);
 
-        // 旧字幕下移
         this.marqueeEntries.forEach(({ text }) => {
             this.tweens.add({
                 targets: text,
@@ -290,10 +348,8 @@ export default class HomeScene extends Phaser.Scene {
             });
         });
 
-        // 新字幕入队
         this.marqueeEntries.unshift({ text: txt });
 
-        // 超出上限移除最旧
         if (this.marqueeEntries.length > this.marqueeMax) {
             const removed = this.marqueeEntries.pop();
             if (removed && removed.text) {
@@ -306,7 +362,6 @@ export default class HomeScene extends Phaser.Scene {
             }
         }
 
-        // 自动淡出并收紧队列
         this.time.delayedCall(4000, () => {
             const idx = this.marqueeEntries.findIndex(e => e.text === txt);
             if (idx === -1) return;
