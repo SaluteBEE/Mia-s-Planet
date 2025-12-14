@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import ActivitiesOverlay from '../ui/ActivitiesOverlay.js';
 import worldObjects from '../config/worldObjects.js';
+import playerConfig from '../config/playerConfig.js';
 import planetPng from '../assets/planet.png';
 
 export default class HomeScene extends Phaser.Scene {
@@ -9,10 +10,12 @@ export default class HomeScene extends Phaser.Scene {
     }
 
     preload() {
-        this.load.image('player', 'https://labs.phaser.io/assets/sprites/phaser-dude.png');
-        this.load.image('homeBg', 'https://labs.phaser.io/assets/skies/deepblue.png');
+        // 玩家、行星、背景
+        this.load.image(playerConfig.textureKey, playerConfig.texture);
         this.load.image('planet', planetPng);
-        // 预加载配置化物体的贴图
+        this.load.image('homeBg', 'https://labs.phaser.io/assets/skies/deepblue.png');
+
+        // 配置化物体纹理
         worldObjects.forEach((obj) => {
             if (obj.textureKey) {
                 if (obj.texture) {
@@ -83,11 +86,12 @@ export default class HomeScene extends Phaser.Scene {
 
         // 玩家
         const surfaceTopY = this.getPointOnPlanet(0).y;
-        this.player = this.physics.add.sprite(w / 2, surfaceTopY - 8, 'player');
-        this.player.setScale(1.2);
+        const playerYOffset = playerConfig.yOffset ?? -8;
+        this.player = this.physics.add.sprite(w / 2, surfaceTopY + playerYOffset, playerConfig.textureKey);
+        this.player.setScale(playerConfig.scale ?? 1);
         this.player.setCollideWorldBounds(true);
         this.player.body.setAllowGravity(false);
-        this.player.setDepth(1);
+        this.player.setDepth(playerConfig.depth ?? 1);
 
         this.cursors = this.input.keyboard.createCursorKeys();
 
@@ -98,18 +102,13 @@ export default class HomeScene extends Phaser.Scene {
         this.pointObjects = [];
 
         this.actionPoints.forEach((point) => {
-            let marker = null;
-            if (point.key !== 'sleep') {
-                marker = this.add.circle(0, 0, 14, point.color)
-                    .setStrokeStyle(2, 0xffffff)
-                    .setInteractive({ useHandCursor: true })
-                    .setDepth(0.5);
-            }
+            const marker = this.add.circle(0, 0, 14, point.color)
+                .setStrokeStyle(2, 0xffffff)
+                .setInteractive({ useHandCursor: true })
+                .setDepth(0.5);
 
             const handleClick = () => {
-                if (point.key === 'sleep') {
-                    this.moveToAngle(point.baseAngle, () => this.activities.startSleep());
-                } else if (point.key === 'eat') {
+                if (point.key === 'eat') {
                     this.moveToAngle(point.baseAngle, () => this.activities.startEatMenu());
                 } else {
                     this.statusText.setText('前往事件点...');
@@ -118,9 +117,7 @@ export default class HomeScene extends Phaser.Scene {
                     this.logAction(`前往${point.label}`);
                 }
             };
-            if (marker) {
-                marker.on('pointerdown', handleClick);
-            }
+            marker.on('pointerdown', handleClick);
 
             const label = this.add.text(0, 0, point.label, {
                 font: '14px Arial',
@@ -129,13 +126,10 @@ export default class HomeScene extends Phaser.Scene {
                 strokeThickness: 3,
             }).setOrigin(0.5, 1).setDepth(0.6);
 
-            let bed = null;
-            // 不再在此创建床，睡觉入口由配置化物体管理
-
-            this.pointObjects.push({ point, marker, label, bed: null });
+            this.pointObjects.push({ point, marker, label });
         });
 
-        // 配置化物体（如床等）
+        // 配置化物体（床、桌子等）
         this.worldObjects = [];
         worldObjects.forEach((cfg) => {
             const img = this.add.image(0, 0, cfg.textureKey)
@@ -234,7 +228,8 @@ export default class HomeScene extends Phaser.Scene {
         }
 
         const surfaceTopY = this.getPointOnPlanet(0).y;
-        this.player.setPosition(this.viewWidth / 2, surfaceTopY - 8);
+        const playerYOffset = playerConfig.yOffset ?? -8;
+        this.player.setPosition(this.viewWidth / 2, surfaceTopY + playerYOffset);
         this.player.flipX = false;
 
         if (this.planetImage) {
